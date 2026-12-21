@@ -1,0 +1,74 @@
+name: Windows
+
+# Builds element.exe on every push and PR, and attaches it to a GitHub Release
+# when a tag like v1.2.0-tom1 is pushed.
+
+on:
+  push:
+    branches: [ '**' ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        submodules: recursive
+
+    - name: Install Boost headers
+      shell: pwsh
+      run: |
+        $boost_ver = "1.83.0"
+        $boost_dir = "boost_$($boost_ver -replace '\.','_')"
+        Invoke-WebRequest -Uri "https://archives.boost.io/release/$boost_ver/source/${boost_dir}.zip" -OutFile boost.zip
+        New-Item -ItemType Directory -Force -Path C:\local
+        Expand-Archive -Path boost.zip -DestinationPath C:\local
+        echo "BOOST_ROOT=C:\local\$boost_dir" >> $env:GITHUB_ENV
+
+    - uses: ilammy/msvc-dev-cmd@v1
+      with:
+        arch: amd64
+
+    - uses: hendrikmuhs/ccache-action@v1.2
+      with:
+        key: windows-ccache-${{ github.sha }}
+        restore-keys: windows-ccache-
+
+    - name: Configure
+      run: >
+        cmake -B build -G Ninja
+        -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
+        -DCMAKE_BUILD_TYPE=Release
+        -DELEMENT_ENABLE_ASIO=ON
+
+    - name: Build
+      run: cmake --build build --config Release
+
+    - name: Collect element.exe
+      shell: pwsh
+      run: |
+        $exe = Get-ChildItem build -Recurse -Filter element.exe | Select-Object -First 1
+        if (-not $exe) { throw "element.exe not found" }
+        New-Item -ItemType Directory -Force -Path dist | Out-Null
+        Copy-Item $exe.FullName dist/element.exe
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: element-windows-${{ github.sha }}
+        path: dist/element.exe
+
+    - name: Run tests
+      run: ctest --test-dir build --output-on-failure
+
+    - name: Release
+      if: startsWith(github.ref, 'refs/tags/v')
+      uses: softprops/action-gh-release@v2
+      with:
+        files: dist/element.exe
+        generate_release_notes: true

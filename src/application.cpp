@@ -13,6 +13,7 @@
 #include <element/ui/commands.hpp>
 #include <element/ui/commands.hpp>
 #include <element/ui/content.hpp>
+#include <element/ui/mainwindow.hpp>
 #include <element/ui/updater.hpp>
 
 #include "engine/internalformat.hpp"
@@ -26,6 +27,10 @@
 #include "messages.hpp"
 #include "auth.hpp"
 #include "utils.hpp"
+
+#if JUCE_WINDOWS
+#include <windows.h>
+#endif
 
 /** Define to force the application to behave as if running for the first time.
     When enabled (set to 1), the application will:
@@ -209,6 +214,19 @@ const String Application::getApplicationVersion() { return ELEMENT_VERSION_STRIN
 
 bool Application::moreThanOneInstanceAllowed() { return true; }
 
+#if JUCE_WINDOWS
+// Windows 11 puts minimised/occluded processes into EcoQoS and ignores their
+// timer resolution, which starves the audio threads.
+static void disablePowerThrottling()
+{
+    PROCESS_POWER_THROTTLING_STATE state {};
+    state.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+    state.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+    state.StateMask = 0;
+    SetProcessInformation (GetCurrentProcess(), ProcessPowerThrottling, &state, sizeof (state));
+}
+#endif
+
 void Application::initialise (const String& commandLine)
 {
     // Neither the plugin scanner worker nor a secondary instance may build a
@@ -227,6 +245,10 @@ void Application::initialise (const String& commandLine)
     // its own no-op handler (installed by its constructor above), and a plugin
     // never runs this code at all.
     CrashLog::install (Log::getMainLogFile());
+
+#if JUCE_WINDOWS
+    disablePowerThrottling();
+#endif
 
     world = std::make_unique<Context> (RunMode::Standalone, commandLine);
     initializeModulePath();
@@ -337,6 +359,19 @@ void Application::systemRequestedQuit()
         // - 0 if the third button was pressed ('cancel')
         // - 1 if the first button was pressed ('yes')
         // - 2 if the middle button was pressed ('no')
+        if (sc->hasSessionChanged())
+        {
+            // The prompt must be visible: bring the window back from the tray or taskbar.
+            if (auto* gui = world->services().find<UI>())
+                if (auto* window = gui->getMainWindow())
+                {
+                    if (! window->isOnDesktop())
+                        gui->commands().invokeDirectly (Commands::toggleUserInterface, true);
+                    else if (window->isMinimised())
+                        window->setMinimised (false);
+                }
+        }
+
         const int res = ! sc->hasSessionChanged() ? 2
                                                   : AlertWindow::showYesNoCancelBox (AlertWindow::NoIcon, "Save Session", "This session may have changes. Would you like to save before exiting?");
 
