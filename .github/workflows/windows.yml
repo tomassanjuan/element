@@ -1,13 +1,12 @@
 name: Windows
 
-# Builds element.exe on every push and PR, and attaches it to a GitHub Release
+# Builds element.exe on every merge to main, and attaches it to a GitHub Release
 # when a tag like v1.2.0-tom1 is pushed.
 
 on:
   push:
-    branches: [ '**' ]
+    branches: [ main ]
     tags: [ 'v*' ]
-  pull_request:
   workflow_dispatch:
 
 permissions:
